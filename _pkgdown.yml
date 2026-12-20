@@ -1,0 +1,121 @@
+url: https://dtesindia.saketlab.org
+
+development:
+  mode: auto
+
+template:
+  bootstrap: 5
+  light-switch: true
+  preset: default
+  bslib:
+    primary: "#1f7a6d"
+    secondary: "#6b7689"
+    body-bg: "#f8f7f9"
+    body-color: "#171923"
+    border-color: "#dcdae0"
+    border-radius: "6px"
+    font-size-base: "1rem"
+    headings-font-weight: "700"
+    base_font: {google: "Albert Sans"}
+    heading_font: {google: "Albert Sans"}
+    code_font: {google: "JetBrains Mono"}
+  includes:
+    in_header: |
+      <script>
+        (function(){
+          var stored = localStorage.getItem('bs-color-scheme');
+          if (!stored) {
+            stored = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          }
+          document.documentElement.setAttribute('data-bs-theme', stored);
+        })();
+      </script>
+      <meta name="description" content="Read India's Domestic Tourism Expenditure Survey (NSS 80th round) in R: labelled tables, weighted shares, trip spending, state-to-state flows and maps.">
+      <meta name="keywords" content="DTES, domestic tourism, NSS 80th round, NSO, MoSPI, India, survey microdata, R package, travel flows, pilgrimage, medical travel">
+      <meta name="author" content="Saket Choudhary">
+      <meta property="og:type" content="website">
+      <meta property="og:url" content="https://dtesindia.saketlab.org/">
+      <meta property="og:title" content="dtesindia: India's Domestic Tourism Expenditure Survey in R">
+      <meta property="og:description" content="Labelled DTES tables, weighted estimates, spending breakdowns, state-to-state flows and maps.">
+      <meta property="og:site_name" content="dtesindia">
+      <meta name="twitter:card" content="summary_large_image">
+
+home:
+  title: "dtesindia: India's Domestic Tourism Expenditure Survey in R"
+  description: >
+    Read the DTES unit-level data (NSS 80th round, 2025-26) with readable
+    labels, compute survey-weighted shares and averages, break down trip
+    spending, trace state-to-state flows and map the results.
+
+  links:
+  - text: Browse source code
+    href: https://github.com/saketlab/dtesindia
+  - text: Report a bug
+    href: https://github.com/saketlab/dtesindia/issues
+  - text: Get the data (MoSPI)
+    href: https://microdata.gov.in/NADA/index.php/catalog/307
+
+navbar:
+  structure:
+    left:  [articles, reference]
+    right: [search, github, lightswitch]
+
+  components:
+    articles:
+      text: Articles
+      menu:
+      - text: Getting started with dtesindia
+        href: articles/dtesindia.html
+      - text: Answering common travel questions
+        href: articles/questions.html
+      - text: "Where India travels: state-to-state flows"
+        href: articles/flows.html
+      - text: Travelling for treatment
+        href: articles/medical.html
+      - text: Where the trip money goes
+        href: articles/spending.html
+      - text: When India travels
+        href: articles/seasonality.html
+      - text: Who books online?
+        href: articles/booking.html
+    reference:
+      text: Reference
+      href: reference/index.html
+
+    github:
+      icon: fab fa-github fa-lg
+      href: https://github.com/saketlab/dtesindia
+      aria-label: GitHub
+
+reference:
+- title: "Read"
+  desc: "Load DTES tables with labels and weights"
+  contents:
+  - dtes_read
+  - age_group
+  - short_labels
+
+- title: "Estimate"
+  desc: "Survey-weighted shares, averages, spending and flows"
+  contents:
+  - dtes_estimate
+  - dtes_spend_shares
+  - dtes_flows
+
+- title: "Map"
+  desc: "State and district boundaries"
+  contents:
+  - attach_geometry
+  - dtes_districts
+
+authors:
+  Saket Choudhary:
+    href: https://github.com/saketlab
+
+footer:
+  structure:
+    left: developed_by
+    right: built_with
+  components:
+    developed_by: "Developed by [Saket Choudhary](https://saketlab.org)"
+    built_with: "Built with [pkgdown](https://pkgdown.r-lib.org/)"

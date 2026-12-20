@@ -1,0 +1,33 @@
+Package: dtesindia
+Title: Read Domestic Tourism Expenditure Survey Microdata from India
+Version: 0.1.0
+Authors@R:
+    person("Saket", "Choudhary",
+           email = "saketc@iitb.ac.in",
+           role = c("aut", "cre"),
+           comment = c(ORCID = "0000-0001-5202-7633"))
+Description: Read unit-level microdata from India's Domestic Tourism
+    Expenditure Survey (National Sample Survey 80th round, Schedule 21.1, July
+    2025 to June 2026). Parses the fixed-width files from the National
+    Statistics Office <https://microdata.gov.in/NADA/index.php/catalog/307>
+    into labelled data frames. Includes survey-weighted shares and means, trip
+    spending breakdowns, state-to-state travel flows and state and district
+    maps. The data are not included; users must download them from the
+    microdata portal.
+License: MIT + file LICENSE
+Depends: R (>= 4.1.0)
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+Imports:
+    sf (>= 1.0.0)
+Suggests:
+    curl,
+    ggplot2,
+    scales,
+    testthat (>= 3.0.0),
+    withr
+Config/testthat/edition: 3
+Config/Needs/website: knitr, mospiR, pkgdown, ragg, rmarkdown
+URL: https://dtesindia.saketlab.org, https://github.com/saketlab/dtesindia
+BugReports: https://github.com/saketlab/dtesindia/issues
+Config/roxygen2/version: 8.1.2

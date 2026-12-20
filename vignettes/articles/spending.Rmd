@@ -1,0 +1,212 @@
+---
+title: "Where the trip money goes"
+description: >
+  Trip spending by component, purpose, rural and urban sector, household
+  consumption quintile and state, including transport, stay and religious
+  offerings.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Where the trip money goes}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.5, fig.height = 5,
+                      dpi = 300, dev = "ragg_png", message = FALSE)
+options(width = 100, digits = 3)
+```
+
+```{r}
+library(dtesindia)
+library(ggplot2)
+
+pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948")
+src <- "Source: DTES 2025-26 (NSS 80th round), survey-weighted."
+theme_set(theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), plot.title = element_text(face = "bold", size = 13),
+        plot.title.position = "plot", plot.caption = element_text(colour = "grey45", hjust = 0),
+        plot.caption.position = "plot", legend.position = "top", legend.justification = "left"))
+map_theme <- theme_void(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 13),
+        plot.caption = element_text(colour = "grey45", hjust = 0),
+        legend.position = "inside", legend.position.inside = c(0.86, 0.22))
+# quintile classes, so skewed indicators still spread across the scale; grey = no estimate
+seq_fill <- function(values, ..., n = 5, labels = function(x) prettyNum(signif(x, 2), big.mark = ",")) {
+  breaks <- unique(signif(stats::quantile(values, seq_len(n - 1) / n, na.rm = TRUE), 2))
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = breaks, labels = labels, na.value = "grey92",
+                       guide = guide_coloursteps(show.limits = TRUE, even.steps = TRUE), ...)
+}
+# n is the group's total sample, summed over categories
+enough <- function(est, by, n = 100) est[ave(est$n, est[by], FUN = sum) >= n, , drop = FALSE]
+```
+
+```{r}
+households <- dtes_read("households")[c("hh_id", "mpce_quintile")]
+spend <- merge(short_labels(dtes_read("spending")), households, by = "hh_id")       # 365-day trips
+spend_30d <- merge(short_labels(dtes_read("spending_30d")), households, by = "hh_id")
+sameday <- merge(short_labels(dtes_read("sameday")), households, by = "hh_id")
+```
+
+## What does a trip cost?
+
+```{r}
+per_traveller <- function(d) {
+  d$rs_per_traveller <- d$total_rs / d$n_members
+  d$w_travellers <- d$weight * d$n_members
+  d
+}
+spend <- per_traveller(spend)
+spend_30d <- per_traveller(spend_30d)
+
+rbind(cbind(table = "365-day trips", dtes_estimate(spend, "total_rs", by = "leading_purpose")),
+      cbind(table = "30-day trips", dtes_estimate(spend_30d, "total_rs", by = "leading_purpose")))
+dtes_estimate(spend, "rs_per_traveller", by = "leading_purpose", weight = "w_travellers")
+dtes_estimate(sameday, "total_rs", by = "leading_purpose")
+```
+
+## Composition by purpose
+
+```{r composition, fig.height = 5.5}
+comp <- rbind(dtes_spend_shares(spend, by = "leading_purpose"),
+              dtes_spend_shares(spend_30d, by = "leading_purpose"))
+comp$component <- factor(gsub("_", " ", comp$component),
+                         c("package", "transport", "accommodation", "food", "shopping",
+                           "recreation and health", "others"))
+trans <- subset(comp, component == "transport")
+comp$leading_purpose <- factor(comp$leading_purpose, trans$leading_purpose[order(trans$pct)])
+ggplot(comp, aes(pct, leading_purpose, fill = component)) +
+  geom_col(width = 0.7, colour = "white", linewidth = 0.4) +
+  scale_fill_manual(values = pal[c(7, 1, 2, 3, 4, 5, 8)]) +
+  scale_x_continuous(labels = scales::label_percent(scale = 1), expand = c(0, 0)) +
+  labs(title = "Health trips are dominated by medical costs, holidays by travel and stay",
+       subtitle = "Share of total trip spending by component, by leading purpose",
+       x = NULL, y = NULL, fill = NULL, caption = src) +
+  guides(fill = guide_legend(nrow = 2))
+```
+
+## Rural and urban, rich and poor
+
+```{r by-quintile}
+q <- dtes_estimate(spend, "rs_per_traveller", by = c("sector", "mpce_quintile"),
+                   weight = "w_travellers")
+q
+ggplot(q, aes(mpce_quintile, mean, colour = sector, group = sector)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = pal[c(1, 2)]) +
+  scale_y_continuous(labels = scales::label_comma(prefix = "Rs "), limits = c(0, NA)) +
+  labs(title = "Trip spending rises steeply with household consumption",
+       subtitle = "Mean spending per traveller per overnight trip (365-day trips)",
+       x = "Household consumption quintile", y = NULL, colour = NULL, caption = src)
+```
+
+```{r quintile-composition}
+cq <- dtes_spend_shares(spend, by = "mpce_quintile")
+cq$component <- factor(gsub("_", " ", cq$component),
+                       c("package", "transport", "accommodation", "food", "shopping",
+                         "recreation and health", "others"))
+ggplot(cq, aes(mpce_quintile, pct, fill = component)) +
+  geom_col(width = 0.7, colour = "white", linewidth = 0.4) +
+  scale_fill_manual(values = pal[c(7, 1, 2, 3, 4, 5, 8)]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), expand = c(0, 0)) +
+  labs(title = "How the trip budget is split, by household consumption",
+       subtitle = "Share of total spending on 365-day trips",
+       x = "Household consumption quintile", y = NULL, fill = NULL, caption = src) +
+  guides(fill = guide_legend(nrow = 2))
+```
+
+## Transport: what people pay for
+
+```{r transport}
+tr <- c(rail = "tr_rail", bus = "tr_bus", "own vehicle" = "tr_own_vehicle",
+        "hired vehicle" = "tr_hired_vehicle", air = "tr_air", water = "tr_water",
+        "travel agency" = "tr_travel_agency", others = "tr_others")
+tr_share <- function(d, by = NULL) {
+  key <- if (length(by)) interaction(d[by], drop = TRUE) else factor(rep("all", nrow(d)))
+  do.call(rbind, lapply(split(d, key), function(g) {
+    w <- g$weight
+    data.frame(g[1, by, drop = FALSE], item = names(tr),
+               pct = 100 * vapply(tr, function(v) sum(g[[v]] * w), 0) / sum(g$tr_total * w),
+               row.names = NULL)
+  }))
+}
+trq <- tr_share(spend, "mpce_quintile")
+trq$item <- factor(trq$item, names(tr))
+ggplot(subset(trq, item %in% names(tr)[1:5]), aes(mpce_quintile, pct, colour = item, group = item)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = pal[1:5]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  labs(title = "Richer households shift transport spending from hired vehicles and buses to cars and air",
+       subtitle = "Share of transport spending by mode, 365-day trips",
+       x = "Household consumption quintile", y = NULL, colour = NULL, caption = src)
+```
+
+## Religious offerings on pilgrimage
+
+```{r}
+pilgrim <- subset(spend, leading_purpose == "pilgrimage")
+dtes_estimate(pilgrim, "rec_religious", by = "mpce_quintile")
+```
+
+```{r religious-map, fig.height = 7}
+rel <- enough(dtes_estimate(subset(pilgrim, main_destination != "port for international trip"),
+                            "rec_religious", by = "dest_state"), "dest_state")
+names(rel)[1] <- "state"
+ggplot(attach_geometry(rel)) +
+  geom_sf(aes(fill = mean), colour = "white", linewidth = 0.2) +
+  seq_fill(rel$mean, labels = scales::label_comma(prefix = "Rs "), name = "Mean per trip") +
+  labs(title = "Religious offerings and fees on pilgrimage, by destination state",
+       subtitle = "Mean spending on religious activities per pilgrimage trip (states with 100+ trips)",
+       caption = src) +
+  map_theme
+```
+
+## Where people stay, and what it costs
+
+```{r stay}
+stayed <- subset(spend, nights > 0)
+stayed$acc_per_night <- stayed$acc_total / stayed$nights
+stayed$w_nights <- stayed$weight * stayed$nights
+st <- dtes_estimate(stayed, "acc_per_night", by = "stay_major", weight = "w_nights")
+st
+dtes_estimate(spend, "stay_major", by = "leading_purpose")
+```
+
+```{r}
+subset(dtes_estimate(spend, "trip_type", by = "mpce_quintile"), trip_type == "package")
+dtes_estimate(spend, "total_rs", by = "trip_type")
+```
+
+## Spending by state
+
+```{r state-map, fig.height = 7}
+by_state <- dtes_estimate(spend, "rs_per_traveller", by = "state", weight = "w_travellers")
+ggplot(attach_geometry(by_state)) +
+  geom_sf(aes(fill = mean), colour = "white", linewidth = 0.2) +
+  seq_fill(by_state$mean, labels = scales::label_comma(prefix = "Rs "), name = "Per traveller\nper trip") +
+  labs(title = "Spending per traveller on overnight trips, by home state",
+       subtitle = "Holiday, health, shopping and pilgrimage trips, last 365 days", caption = src) +
+  map_theme
+```
+
+```{r district-map, fig.height = 7}
+by_district <- subset(dtes_estimate(spend, "rs_per_traveller", by = c("state_code", "district"),
+                                    weight = "w_travellers"), n >= 50)
+states <- attach_geometry(data.frame(state = levels(spend$state)))
+ggplot(attach_geometry(by_district, "district")) +
+  geom_sf(aes(fill = mean), colour = NA) +
+  geom_sf(data = states, fill = NA, colour = "white", linewidth = 0.3) +
+  seq_fill(by_district$mean, labels = scales::label_comma(prefix = "Rs "),
+           name = "Per traveller\nper trip") +
+  labs(title = "Spending per traveller on overnight trips, by home district", caption = src) +
+  map_theme
+```
+
+## Same-day trips
+
+```{r sameday}
+sd <- dtes_spend_shares(sameday, by = "leading_purpose")
+subset(sd, component %in% c("transport", "food", "shopping", "health"))
+```

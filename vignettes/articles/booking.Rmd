@@ -1,0 +1,172 @@
+---
+title: "Who books online?"
+description: >
+  Online and offline booking, through operators or directly, by household
+  consumption, rural and urban sector, age, purpose, mode and place.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Who books online?}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.5, fig.height = 5,
+                      dpi = 300, dev = "ragg_png", message = FALSE)
+options(width = 100, digits = 3)
+```
+
+```{r}
+library(dtesindia)
+library(ggplot2)
+
+pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948")
+src <- "Source: DTES 2025-26 (NSS 80th round), survey-weighted."
+theme_set(theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), plot.title = element_text(face = "bold", size = 13),
+        plot.title.position = "plot", plot.caption = element_text(colour = "grey45", hjust = 0),
+        plot.caption.position = "plot", legend.position = "top", legend.justification = "left"))
+map_theme <- theme_void(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 13),
+        plot.caption = element_text(colour = "grey45", hjust = 0),
+        legend.position = "inside", legend.position.inside = c(0.86, 0.22))
+# quintile classes, so skewed indicators still spread across the scale; grey = no estimate
+seq_fill <- function(values, ..., n = 5, labels = function(x) prettyNum(signif(x, 2), big.mark = ",")) {
+  breaks <- unique(signif(stats::quantile(values, seq_len(n - 1) / n, na.rm = TRUE), 2))
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = breaks, labels = labels, na.value = "grey92",
+                       guide = guide_coloursteps(show.limits = TRUE, even.steps = TRUE), ...)
+}
+# n is the group's total sample, summed over categories
+enough <- function(est, by, n = 100) est[ave(est$n, est[by], FUN = sum) >= n, , drop = FALSE]
+```
+
+```{r}
+households <- dtes_read("households")[c("hh_id", "mpce_quintile")]
+persons <- dtes_read("persons")
+head_of_hh <- subset(persons, relation == "self")[c("hh_id", "age_group", "gender")]
+names(head_of_hh)[2:3] <- c("head_age", "head_gender")
+
+prepare <- function(d) {
+  d <- merge(merge(short_labels(d), households, by = "hh_id"), head_of_hh, by = "hh_id", all.x = TRUE)
+  d$online <- d$book_operator_online == "yes" | d$book_direct_online == "yes"
+  d$booked <- d$online | d$book_operator_offline == "yes" | d$book_direct_offline == "yes"
+  d$pct_online <- 100 * d$online  # its weighted mean is the % of trips booked online
+  d
+}
+spend <- prepare(dtes_read("spending"))         # overnight trips, 365 days
+spend_30d <- prepare(dtes_read("spending_30d")) # overnight trips, 30 days
+sameday <- prepare(dtes_read("sameday"))        # same-day trips, 30 days
+```
+
+## How trips are booked
+
+```{r channels, fig.height = 4}
+channels <- c("operator, online" = "book_operator_online", "operator, offline" = "book_operator_offline",
+              "direct, online" = "book_direct_online", "direct, offline" = "book_direct_offline")
+tables <- list("Overnight (365-day)" = spend, "Overnight (30-day)" = spend_30d, "Same-day" = sameday)
+ch <- do.call(rbind, lapply(names(tables), function(t) {
+  do.call(rbind, lapply(names(channels), function(k) {
+    est <- dtes_estimate(tables[[t]], channels[[k]])
+    data.frame(table = t, channel = k, pct = sum(est$pct[est[[1]] == "yes"]))
+  }))
+}))
+ch$channel <- factor(ch$channel, rev(names(channels)))
+ch$table <- factor(ch$table, names(tables))
+ggplot(ch, aes(pct, channel, fill = table)) +
+  geom_col(position = position_dodge(width = 0.8, reverse = TRUE), width = 0.75) +
+  scale_fill_manual(values = pal[1:3]) +
+  scale_x_continuous(labels = scales::label_percent(scale = 1), expand = expansion(c(0, 0.05))) +
+  labs(title = "Most bookings are made directly and offline",
+       subtitle = "% of trips with any part booked through each channel (a trip can use several)",
+       x = NULL, y = NULL, fill = NULL, caption = src)
+dtes_estimate(spend, "pct_online")
+subset(dtes_estimate(spend, "booked"), booked)
+```
+
+## Rich and poor, rural and urban
+
+```{r quintile}
+oq <- rbind(cbind(table = "Overnight (365-day)", dtes_estimate(spend, "pct_online", by = c("sector", "mpce_quintile"))),
+            cbind(table = "Same-day", dtes_estimate(sameday, "pct_online", by = c("sector", "mpce_quintile"))))
+ggplot(oq, aes(mpce_quintile, mean, colour = sector, group = sector)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  facet_wrap(~table) +
+  scale_colour_manual(values = pal[c(1, 2)]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  scale_x_discrete(labels = c("Q1", "Q2", "Q3", "Q4", "Q5")) +
+  labs(title = "Online booking rises steeply with household consumption",
+       subtitle = "% of trips with any part booked online",
+       x = "Household consumption quintile (Q1 poorest)", y = NULL, colour = NULL, caption = src) +
+  theme(strip.text = element_text(face = "bold", hjust = 0))
+```
+
+## Age and gender of the household head
+
+```{r age}
+oa <- subset(dtes_estimate(subset(spend, head_gender %in% c("male", "female")), "pct_online",
+                           by = c("head_age", "head_gender")), head_age != "0-14")
+oa
+ggplot(oa, aes(head_age, mean, colour = head_gender, group = head_gender)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = pal[c(1, 2)]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  labs(title = "Younger households book online more often",
+       subtitle = "% of overnight trips (365-day) with any part booked online, by household head",
+       x = "Age of household head", y = NULL, colour = "Head of household", caption = src)
+```
+
+## Purpose and mode
+
+```{r purpose-mode, fig.height = 5}
+overnight <- rbind(spend[c("leading_purpose", "mode_major", "pct_online", "weight")],
+                   spend_30d[c("leading_purpose", "mode_major", "pct_online", "weight")])
+op <- rbind(cbind(what = "Leading purpose",
+                  setNames(dtes_estimate(overnight, "pct_online", by = "leading_purpose"), c("value", "pct", "n"))),
+            cbind(what = "Main mode",
+                  setNames(dtes_estimate(overnight, "pct_online", by = "mode_major"), c("value", "pct", "n"))))
+op <- subset(op, n >= 100)
+ggplot(op, aes(pct, reorder(paste(value, what, sep = "___"), pct))) +
+  geom_col(fill = pal[1], width = 0.7) +
+  geom_text(aes(label = sprintf("%.0f%%", pct)), hjust = -0.15, size = 3, colour = "grey25") +
+  facet_wrap(~what, scales = "free_y", ncol = 1) +
+  scale_y_discrete(labels = function(x) sub("___.*$", "", x)) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.1)), labels = NULL) +
+  labs(title = "Air and rail trips are booked online; road trips rarely are",
+       subtitle = "% of overnight trips with any part booked online (groups with 100+ sample trips)",
+       x = NULL, y = NULL, caption = src) +
+  theme(panel.grid = element_blank(), strip.text = element_text(face = "bold", hjust = 0))
+```
+
+## Where online booking is common
+
+```{r state-map, fig.height = 7}
+os <- dtes_estimate(spend, "pct_online", by = "state")
+ggplot(attach_geometry(os)) +
+  geom_sf(aes(fill = mean), colour = "white", linewidth = 0.2) +
+  seq_fill(os$mean, name = "% of trips\nbooked online") +
+  labs(title = "Online booking by home state",
+       subtitle = "% of overnight trips (365-day) with any part booked online", caption = src) +
+  map_theme
+```
+
+```{r district-map, fig.height = 7}
+od <- subset(dtes_estimate(spend, "pct_online", by = c("state_code", "district")), n >= 50)
+states <- attach_geometry(data.frame(state = levels(spend$state)))
+ggplot(attach_geometry(od, "district")) +
+  geom_sf(aes(fill = mean), colour = NA) +
+  geom_sf(data = states, fill = NA, colour = "white", linewidth = 0.3) +
+  seq_fill(od$mean, name = "% of trips\nbooked online") +
+  labs(title = "Online booking by home district",
+       subtitle = "Districts with 50+ sample trips; others grey", caption = src) +
+  map_theme
+```
+
+## Packages and guides
+
+```{r}
+dtes_estimate(spend, "trip_type", by = "leading_purpose")
+dtes_estimate(spend, "pct_online", by = "trip_type")
+subset(dtes_estimate(spend, "tour_guide", by = "leading_purpose"), tour_guide == "yes")
+```

@@ -1,0 +1,139 @@
+---
+title: "Getting started with dtesindia"
+description: >
+  Read the DTES unit-level data, compute weighted shares and averages,
+  break down trip spending, trace state-to-state flows and map the results.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with dtesindia}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5,
+                      dpi = 300)
+```
+
+```{r}
+library(dtesindia)
+library(ggplot2)
+```
+
+```{r style}
+# Categorical colours, assigned in this order (checked for colour-blind separation).
+series <- c("#2a78d6", "#eb6834", "#1baf7a")
+
+# Maps: Spectral, red = higher values.
+scale_spectral <- function(...) {
+  scale_fill_distiller(palette = "Spectral", direction = -1, na.value = "grey92",
+                       guide = guide_colourbar(barheight = grid::unit(4.5, "cm"),
+                                               barwidth = grid::unit(0.4, "cm")), ...)
+}
+
+theme_chart <- theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.y = element_blank(),
+        axis.text = element_text(colour = "grey30"), legend.position = "top",
+        legend.justification = "left", strip.text = element_text(face = "bold", hjust = 0))
+theme_map <- theme_void(base_size = 11) +
+  theme(legend.title = element_text(size = 9, colour = "grey20"),
+        legend.text = element_text(size = 8, colour = "grey30"))
+```
+
+## Read the data
+
+```{r}
+trips <- dtes_read("trips")
+nrow(trips)
+head(trips[c("state", "leading_purpose", "mode_major", "nights", "dest_state", "gender", "weight")])
+```
+
+## Weighted shares and averages
+
+```{r}
+dtes_estimate(trips, "leading_purpose")
+dtes_estimate(trips, "mode_major")
+dtes_estimate(trips, "nights", by = "leading_purpose")
+```
+
+```{r mode-by-sector}
+mode <- dtes_estimate(trips, "mode_major", by = c("sector", "gender"))
+mode <- short_labels(subset(mode, gender != "transgender" & pct > 1))
+ggplot(mode, aes(pct, reorder(mode_major, pct), fill = gender)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75, colour = "white", linewidth = 0.3) +
+  facet_wrap(~sector) +
+  scale_fill_manual(values = series) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.05))) +
+  labs(x = "% of visitor-trips", y = NULL, fill = NULL) +
+  theme_chart
+```
+
+## When do people travel?
+
+```{r seasonality}
+month <- dtes_estimate(trips, "start_month", by = "leading_purpose")
+month <- short_labels(subset(month, leading_purpose != "shopping"))
+ends <- subset(month, start_month == "December")
+ggplot(month, aes(start_month, pct, group = leading_purpose, colour = leading_purpose)) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 1.6) +
+  geom_text(data = ends, aes(label = leading_purpose), hjust = 0, nudge_x = 0.25, size = 3.2,
+            colour = "grey20", show.legend = FALSE) +
+  scale_colour_manual(values = series) +
+  scale_x_discrete(labels = month.abb, expand = expansion(add = c(0.4, 3.4))) +
+  coord_cartesian(clip = "off") +
+  labs(x = NULL, y = "% of the purpose's visitor-trips", colour = NULL) +
+  theme_chart +
+  theme(panel.grid.major.y = element_line(colour = "grey90"), panel.grid.major.x = element_blank())
+```
+
+## Where the money goes
+
+```{r}
+spending <- dtes_read("spending")
+dtes_spend_shares(spending)
+```
+
+```{r}
+dtes_spend_shares(dtes_read("sameday"))
+```
+
+## State-to-state flows
+
+```{r}
+flows <- dtes_flows(trips)
+head(subset(flows, origin == "Bihar"), 5)
+uk <- subset(flows, destination == "Uttarakhand")
+head(uk[order(-uk$pct_of_destination), ], 5)
+```
+
+## Maps
+
+```{r rail-map, fig.height = 6}
+rail <- subset(dtes_estimate(trips, "mode_major", by = "state"), mode_major == "train(railways)")
+ggplot(attach_geometry(rail)) +
+  geom_sf(aes(fill = pct), colour = "white", linewidth = 0.15) +
+  scale_spectral() +
+  labs(fill = "% of visitor-trips\nby train") +
+  theme_map
+```
+
+```{r outbound-map, fig.height = 6}
+trips$leaves_state <- trips$main_destination == "destination outside the state but within the country"
+out <- subset(dtes_estimate(trips, "leaves_state", by = "state"), leaves_state)
+ggplot(attach_geometry(out)) +
+  geom_sf(aes(fill = pct), colour = "white", linewidth = 0.15) +
+  scale_spectral() +
+  labs(fill = "% of visitor-trips\nto another state") +
+  theme_map
+```
+
+```{r district-map, fig.height = 6}
+nights <- dtes_estimate(trips, "nights", by = c("state_code", "district"))
+nights <- subset(nights, n >= 50)
+ggplot(attach_geometry(nights, "district")) +
+  geom_sf(aes(fill = mean), colour = "white", linewidth = 0.03) +
+  scale_spectral(trans = "log10") +
+  labs(fill = "Mean nights\nper visitor-trip") +
+  theme_map
+```

@@ -1,0 +1,259 @@
+---
+title: "Answering common travel questions"
+description: >
+  Seven questions people ask about travel in India, what DTES can and cannot
+  say about each, and the code to answer them at state and district level.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Answering common travel questions}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.5, fig.height = 5,
+                      dpi = 300, dev = "ragg_png", message = FALSE)
+options(width = 100, digits = 3)
+```
+
+## First, what this survey measures
+
+```{r}
+library(dtesindia)
+library(ggplot2)
+
+pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948")
+src <- "Source: DTES 2025-26 (NSS 80th round), survey-weighted."
+theme_set(theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), plot.title = element_text(face = "bold", size = 13),
+        plot.title.position = "plot", plot.caption = element_text(colour = "grey45", hjust = 0),
+        plot.caption.position = "plot", legend.position = "top", legend.justification = "left"))
+map_theme <- theme_void(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 13),
+        plot.caption = element_text(colour = "grey45", hjust = 0),
+        legend.position = "inside", legend.position.inside = c(0.86, 0.22))
+# quintile classes, so skewed indicators still spread across the scale; grey = no estimate
+seq_fill <- function(values, ..., n = 5, labels = function(x) prettyNum(signif(x, 2), big.mark = ",")) {
+  breaks <- unique(signif(stats::quantile(values, seq_len(n - 1) / n, na.rm = TRUE), 2))
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = breaks, labels = labels, na.value = "grey92",
+                       guide = guide_coloursteps(show.limits = TRUE, even.steps = TRUE), ...)
+}
+# n is the group's total sample, summed over categories
+enough <- function(est, by, n = 100) est[ave(est$n, est[by], FUN = sum) >= n, , drop = FALSE]
+```
+
+```{r}
+trips <- short_labels(dtes_read("trips"))          # holiday, health, shopping, pilgrimage; 365 days
+trips_30d <- short_labels(dtes_read("trips_30d"))  # business, social, education, other; 30 days
+domestic <- subset(trips, main_destination != "port for international trip")
+states <- attach_geometry(data.frame(state = levels(trips$state)))  # state outlines for district maps
+```
+
+## 1. Where do people, and students, spend the most time travelling?
+
+```{r}
+rbind(dtes_estimate(trips, "nights", by = "leading_purpose"),
+      dtes_estimate(trips_30d, "nights", by = "leading_purpose"))
+```
+
+```{r nights-map, fig.height = 7}
+domestic$w_nights <- domestic$weight * domestic$nights
+nights <- dtes_estimate(domestic, "dest_state", weight = "w_nights")
+head(nights, 8)
+names(nights)[1] <- "state"
+ggplot(attach_geometry(nights)) +
+  geom_sf(aes(fill = pct), colour = "white", linewidth = 0.2) +
+  seq_fill(nights$pct, name = "% of all\nvisitor-nights") +
+  labs(title = "Where overnight travellers spend their nights",
+       subtitle = "Destination state's share of visitor-nights, 365-day trips", caption = src) +
+  map_theme
+```
+
+```{r}
+edu <- subset(trips_30d, leading_purpose == "education")
+edu$w_nights <- edu$weight * edu$nights
+head(dtes_estimate(edu, "dest_state", weight = "w_nights"), 8)
+dtes_estimate(edu, "nights", by = c("sector", "gender"))
+```
+
+## 2. Which places attract the most travel, after adjusting for overall travel?
+
+```{r attraction-map, fig.height = 7}
+attraction <- function(trips) {
+  d <- subset(trips, main_destination == "other state")
+  inbound <- dtes_estimate(d, "dest_state")
+  outbound <- dtes_estimate(d, "state")
+  out <- merge(setNames(inbound[c("dest_state", "pct")], c("state", "pct_in")),
+               setNames(outbound[c("state", "pct", "n")], c("state", "pct_out", "n")))
+  out$ratio <- out$pct_in / out$pct_out
+  out[order(-out$ratio), ]
+}
+leisure <- attraction(trips)
+head(leisure, 6)
+ggplot(attach_geometry(leisure)) +
+  geom_sf(aes(fill = ratio), colour = "white", linewidth = 0.2) +
+  scale_fill_fermenter(palette = "Spectral", direction = -1, trans = "log2",
+                       breaks = c(1/4, 1/2, 1/1.25, 1.25, 2, 4),
+                       labels = c("1/4", "1/2", "1/1.25", "1.25", "2", "4"),
+                       limits = c(1/8, 8), oob = scales::squish,
+                       na.value = "grey92", name = "Inbound share /\noutbound share") +
+  labs(title = "Net destinations and net senders",
+       subtitle = "Interstate holiday, health, shopping and pilgrimage visitor-trips",
+       caption = src) +
+  map_theme
+```
+
+```{r}
+head(attraction(trips_30d), 6)
+```
+
+```{r leave-district-map, fig.height = 7}
+trips$leaves_district <- trips$main_destination != "within district"
+far <- subset(enough(dtes_estimate(trips, "leaves_district", by = c("state_code", "district")),
+                     c("state_code", "district"), 50),
+              leaves_district)
+ggplot(attach_geometry(far, "district")) +
+  geom_sf(aes(fill = pct), colour = NA) +
+  geom_sf(data = states, fill = NA, colour = "white", linewidth = 0.3) +
+  seq_fill(far$pct, name = "% of trips\nleaving district") +
+  labs(title = "Overnight trips that leave the home district",
+       subtitle = "Districts with 50+ sample visitor-trips", caption = src) +
+  map_theme
+```
+
+## 3. How does travel change over time in a state?
+
+```{r month-by-state}
+month <- dtes_estimate(trips, "start_month", by = "state")
+month$start_month <- factor(substr(month$start_month, 1, 3), month.abb)
+pick <- c("Kerala", "Rajasthan", "Uttarakhand", "West Bengal", "Bihar")
+ggplot(subset(month, state %in% pick), aes(start_month, pct, colour = state, group = state)) +
+  geom_line(linewidth = 1) +
+  scale_colour_manual(values = pal[1:5]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  labs(title = "Travel seasons differ by home state",
+       subtitle = "% of each state's overnight visitor-trips by start month",
+       x = NULL, y = NULL, colour = NULL, caption = src)
+```
+
+## 4. Which modes of transport dominate, and when?
+
+```{r}
+dtes_estimate(trips, "mode_major")
+```
+
+```{r mode-state, fig.height = 8}
+main4 <- c("bus", "train", "hired vehicle", "own vehicle")
+ms <- dtes_estimate(trips, "mode_major", by = "state")
+top <- ms[!duplicated(ms$state), ]  # rows are sorted by pct within state
+top$group <- ifelse(top$mode_major %in% main4, paste("Mostly", top$mode_major), "Mostly air or boat")
+ms <- subset(ms, mode_major %in% main4)
+ms$mode_major <- factor(ms$mode_major, main4)
+ms$group <- factor(top$group[match(ms$state, top$state)],
+                   c(paste("Mostly", main4), "Mostly air or boat"))
+ms$state <- factor(ms$state, top$state[order(top$group, top$pct)])
+ggplot(ms, aes(pct, state, fill = mode_major)) +
+  geom_col(width = 0.75, colour = "white", linewidth = 0.3, position = position_stack(reverse = TRUE)) +
+  facet_grid(group ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  scale_fill_manual(values = pal[1:4]) +
+  scale_x_continuous(labels = scales::label_percent(scale = 1), expand = c(0, 0)) +
+  labs(title = "Main mode of overnight trips, by home state",
+       subtitle = "% of visitor-trips; grouped by dominant mode. Air, boat and other modes make up the rest",
+       x = NULL, y = NULL, fill = NULL, caption = src) +
+  theme(axis.text.y = element_text(size = 8), strip.placement = "outside",
+        strip.text.y.left = element_text(angle = 0, hjust = 1, face = "bold"),
+        panel.spacing = unit(6, "pt"))
+```
+
+```{r own-vehicle-map, fig.height = 7}
+own <- subset(enough(dtes_estimate(trips, "mode_major", by = c("state_code", "district")),
+                     c("state_code", "district"), 50),
+              mode_major == "own vehicle")
+ggplot(attach_geometry(own, "district")) +
+  geom_sf(aes(fill = pct), colour = NA) +
+  geom_sf(data = states, fill = NA, colour = "white", linewidth = 0.3) +
+  seq_fill(own$pct, name = "% of trips by\nown vehicle") +
+  labs(title = "Overnight trips by own motor vehicle, by home district",
+       subtitle = "Districts with 50+ sample visitor-trips", caption = src) +
+  map_theme
+```
+
+## 5. How much does a student or worker spend on travel?
+
+```{r}
+spend_30d <- short_labels(dtes_read("spending_30d"))
+work_study <- subset(spend_30d, leading_purpose %in% c("business", "education"))
+work_study$rs_per_traveller <- work_study$total_rs / work_study$n_members
+work_study$w_travellers <- work_study$weight * work_study$n_members
+dtes_estimate(work_study, "total_rs", by = "leading_purpose")
+dtes_estimate(work_study, "rs_per_traveller", by = c("leading_purpose", "sector"),
+              weight = "w_travellers")
+```
+
+```{r work-study-composition, fig.height = 3.2}
+ws <- dtes_spend_shares(work_study, by = "leading_purpose")
+ws$component <- factor(gsub("_", " ", ws$component),
+                       c("package", "transport", "accommodation", "food", "shopping",
+                         "recreation and health", "others"))
+ggplot(ws, aes(pct, leading_purpose, fill = component)) +
+  geom_col(width = 0.7, colour = "white", linewidth = 0.4) +
+  scale_fill_manual(values = pal[c(7, 1, 2, 3, 4, 5, 8)]) +
+  scale_x_continuous(labels = scales::label_percent(scale = 1), expand = c(0, 0)) +
+  labs(title = "Transport is the largest cost of business and education trips",
+       subtitle = "Share of total trip spending, overnight trips in the last 30 days",
+       x = NULL, y = NULL, fill = NULL, caption = src) +
+  guides(fill = guide_legend(nrow = 2))
+```
+
+```{r}
+sameday <- short_labels(dtes_read("sameday"))
+sameday_ws <- subset(sameday, leading_purpose %in% c("business", "education"))
+dtes_estimate(sameday_ws, "total_rs", by = "leading_purpose")
+subset(dtes_spend_shares(sameday_ws, by = "leading_purpose"), component == "transport")
+```
+
+## 6. How long does it take to reach work or school?
+
+```{r}
+ws_trips <- subset(trips_30d, leading_purpose %in% c("business", "education"))
+dtes_estimate(ws_trips, "main_destination", by = "leading_purpose")
+```
+
+## 7. How do patterns change with age and gender?
+
+```{r purpose-age, fig.height = 4.5}
+pa <- dtes_estimate(subset(trips, gender %in% c("male", "female")), "leading_purpose",
+                    by = c("age_group", "gender"))
+pa <- subset(pa, leading_purpose %in% c("pilgrimage", "health", "holiday and leisure"))
+ggplot(pa, aes(age_group, pct, colour = leading_purpose, linetype = gender,
+               group = interaction(leading_purpose, gender))) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = pal[1:3]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  labs(title = "Health travel rises with age; young women travel more for health than young men",
+       subtitle = "% of each group's 365-day overnight visitor-trips, by leading purpose",
+       x = "Age group", y = NULL, colour = NULL, linetype = NULL, caption = src)
+```
+
+```{r}
+g <- subset(trips, gender %in% c("male", "female"))
+dtes_estimate(g, "nights", by = c("gender", "age_group"))
+subset(dtes_estimate(g, "main_destination", by = c("gender", "age_group")),
+       main_destination == "other state")
+```
+
+```{r train-age}
+train <- subset(dtes_estimate(g, "mode_major", by = c("age_group", "gender", "sector")),
+                mode_major == "train")
+ggplot(train, aes(age_group, pct, colour = gender, group = gender)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  facet_wrap(~sector) +
+  scale_colour_manual(values = pal[1:2]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  labs(title = "Train use by age, gender and sector",
+       subtitle = "% of 365-day overnight visitor-trips with train as the main mode",
+       x = "Age group", y = NULL, colour = NULL, caption = src) +
+  theme(strip.text = element_text(face = "bold", hjust = 0))
+```

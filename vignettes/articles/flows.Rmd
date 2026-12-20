@@ -1,0 +1,296 @@
+---
+title: "Where India travels: state-to-state flows"
+description: >
+  Origin-destination matrices, corridor maps and destination profiles for
+  pilgrims, patients and holidaymakers.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Where India travels: state-to-state flows}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.5, fig.height = 5,
+                      dpi = 300, dev = "ragg_png", message = FALSE)
+options(width = 100, digits = 3)
+```
+
+```{r}
+library(dtesindia)
+library(ggplot2)
+
+pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948")
+src <- "Source: DTES 2025-26 (NSS 80th round), survey-weighted."
+theme_set(theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), plot.title = element_text(face = "bold", size = 13),
+        plot.title.position = "plot", plot.caption = element_text(colour = "grey45", hjust = 0),
+        plot.caption.position = "plot", legend.position = "top", legend.justification = "left"))
+map_theme <- theme_void(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 13),
+        plot.caption = element_text(colour = "grey45", hjust = 0),
+        legend.position = "inside", legend.position.inside = c(0.86, 0.22))
+# quintile classes, so skewed indicators still spread across the scale; grey = no estimate
+seq_fill <- function(values, ..., n = 5, labels = function(x) prettyNum(signif(x, 2), big.mark = ",")) {
+  breaks <- unique(signif(stats::quantile(values, seq_len(n - 1) / n, na.rm = TRUE), 2))
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = breaks, labels = labels, na.value = "grey92",
+                       guide = guide_coloursteps(show.limits = TRUE, even.steps = TRUE), ...)
+}
+# n is the group's total sample, summed over categories
+enough <- function(est, by, n = 100) est[ave(est$n, est[by], FUN = sum) >= n, , drop = FALSE]
+```
+
+```{r}
+trips <- short_labels(dtes_read("trips"))          # holiday, health, shopping, pilgrimage (365 days)
+trips_30d <- short_labels(dtes_read("trips_30d"))  # business, social, education, other (30 days)
+interstate <- subset(trips, main_destination == "other state")
+```
+
+## How many trips cross a state border?
+
+```{r}
+dtes_estimate(trips, "main_destination", by = "leading_purpose")
+```
+
+```{r reach}
+reach <- rbind(dtes_estimate(trips, "main_destination", by = "leading_purpose"),
+               dtes_estimate(trips_30d, "main_destination", by = "leading_purpose"))
+reach <- subset(reach, main_destination != "port for international trip")
+reach$main_destination <- factor(reach$main_destination,
+                                 c("within district", "other district, same state", "other state"))
+order_by <- subset(reach, main_destination == "other state")
+reach$leading_purpose <- factor(reach$leading_purpose,
+                                order_by$leading_purpose[order(order_by$pct)])
+ggplot(reach, aes(pct, leading_purpose, fill = main_destination)) +
+  geom_col(width = 0.7, colour = "white", linewidth = 0.4) +
+  scale_fill_manual(values = pal[c(3, 1, 2)]) +
+  scale_x_continuous(labels = scales::label_percent(scale = 1), breaks = seq(0, 100, 25),
+                     expand = c(0, 0)) +
+  labs(title = "Pilgrims and holidaymakers cross state borders; patients stay close to home",
+       subtitle = "Destination of overnight visitor-trips, by leading purpose",
+       x = NULL, y = NULL, fill = NULL, caption = src)
+```
+
+## The interstate matrix
+
+```{r}
+zone <- c(
+  "Jammu & Kashmir" = "Northern", "Ladakh" = "Northern", "Himachal Pradesh" = "Northern",
+  "Punjab" = "Northern", "Chandigarh" = "Northern", "Haryana" = "Northern", "Delhi" = "Northern",
+  "Rajasthan" = "Northern",
+  "Uttar Pradesh" = "Central", "Uttarakhand" = "Central", "Madhya Pradesh" = "Central",
+  "Chhattisgarh" = "Central",
+  "Bihar" = "Eastern", "Jharkhand" = "Eastern", "West Bengal" = "Eastern", "Odisha" = "Eastern",
+  "Sikkim" = "North Eastern", "Arunachal Pradesh" = "North Eastern", "Nagaland" = "North Eastern",
+  "Manipur" = "North Eastern", "Mizoram" = "North Eastern", "Tripura" = "North Eastern",
+  "Meghalaya" = "North Eastern", "Assam" = "North Eastern",
+  "Gujarat" = "Western", "Maharashtra" = "Western", "Goa" = "Western", "DNH & DD" = "Western",
+  "Andhra Pradesh" = "Southern", "Telangana" = "Southern", "Karnataka" = "Southern",
+  "Kerala" = "Southern", "Tamil Nadu" = "Southern", "Puducherry" = "Southern",
+  "Lakshadweep" = "Southern", "A & N Islands" = "Southern"
+)
+zones <- c("Northern", "Central", "Eastern", "North Eastern", "Western", "Southern")
+stopifnot(setequal(names(zone), levels(trips$state)))
+interstate$origin_zone <- factor(zone[as.character(interstate$state)], zones)
+interstate$dest_zone <- factor(zone[as.character(interstate$dest_state)], zones)
+```
+
+```{r zone-matrix, fig.width = 6.5, fig.height = 5}
+zm <- dtes_estimate(interstate, "dest_zone", by = "origin_zone")
+ggplot(zm, aes(dest_zone, origin_zone, fill = pct)) +
+  geom_tile(colour = "white", linewidth = 1) +
+  geom_text(aes(label = sprintf("%.0f", pct), colour = pct >= 60 | pct < 5), size = 3.6) +
+  scale_colour_manual(values = c("grey15", "white"), guide = "none") +
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = c(5, 10, 20, 40, 60),
+                       name = "% of zone's\ninterstate trips") +
+  scale_y_discrete(limits = rev(zones)) +
+  scale_x_discrete(limits = zones, labels = scales::label_wrap(8)) +
+  labs(title = "Central India draws the north and east; the South stays in-zone",
+       subtitle = "Destination zone of interstate visitor-trips, % of each home zone (rows sum to 100)",
+       x = "Destination zone", y = "Home zone", caption = src) +
+  theme(panel.grid = element_blank(), legend.position = "right")
+```
+
+```{r od-matrix, fig.width = 9, fig.height = 9.5}
+flows <- dtes_flows(interstate)
+st <- levels(trips$state)
+m <- xtabs(sqrt(pct_of_origin) ~ origin + destination, flows)[st, st]  # 0 where no flow
+ord <- unlist(lapply(zones, function(z) {
+  s <- names(zone)[zone == z]
+  s[hclust(dist(m[s, , drop = FALSE]), method = "ward.D2")$order]
+}))
+self <- data.frame(origin = st, destination = st)
+tidy <- function(d) {
+  d$origin_zone <- factor(zone[as.character(d$origin)], zones)
+  d$dest_zone <- factor(zone[as.character(d$destination)], zones)
+  d$origin <- factor(d$origin, rev(ord))
+  d$destination <- factor(d$destination, ord)
+  d
+}
+ggplot(tidy(flows), aes(destination, origin)) +
+  geom_tile(data = tidy(self), fill = "grey55") +
+  geom_tile(data = function(d) subset(d, pct_of_origin < 1), fill = "grey92",
+            colour = "white", linewidth = 0.25) +
+  geom_tile(data = function(d) subset(d, pct_of_origin >= 1), aes(fill = pct_of_origin),
+            colour = "white", linewidth = 0.25) +
+  geom_text(data = function(d) subset(d, pct_of_origin >= 20),
+            aes(label = sprintf("%.0f", pct_of_origin)), colour = "white", size = 2.3) +
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = c(2.5, 5, 10, 20, 40), limits = c(1, 100),
+                       labels = scales::label_number(drop0trailing = TRUE), name = "% of home\nstate's\ninterstate\ntrips") +
+  facet_grid(origin_zone ~ dest_zone, scales = "free", space = "free", switch = "y") +
+  labs(title = "Where each state's interstate travellers go",
+       subtitle = paste("Rows: home state; columns: destination. Pale grey: under 1%;",
+                        "dark grey: same state. Numbers mark flows of 20% or more."),
+       x = "Destination state", y = NULL, caption = src) +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, size = 7),
+        axis.text.y = element_text(size = 7), panel.grid = element_blank(),
+        panel.spacing = unit(2, "pt"), panel.border = element_rect(fill = NA, colour = "grey70"),
+        strip.text.x = element_text(size = 7.5, face = "bold"),
+        strip.text.y.left = element_text(size = 7.5, face = "bold", angle = 0, hjust = 1),
+        strip.placement = "outside", legend.position = "right")
+```
+
+## The busiest corridors
+
+```{r}
+interstate$corridor <- paste(interstate$state, "→", interstate$dest_state)
+corridors <- dtes_estimate(interstate, "corridor")
+head(corridors, 15)
+```
+
+```{r corridor-map, fig.width = 7.5, fig.height = 8}
+states <- attach_geometry(data.frame(state = st))
+xy <- sf::st_coordinates(suppressWarnings(sf::st_point_on_surface(sf::st_geometry(states))))
+centre <- data.frame(state = states$state, x = xy[, 1], y = xy[, 2])
+
+top <- head(corridors, 25)
+ends <- do.call(rbind, strsplit(top$corridor, " → "))
+top$from <- ends[, 1]
+top$to <- ends[, 2]
+top <- cbind(top, setNames(centre[match(top$from, centre$state), c("x", "y")], c("x", "y")),
+             setNames(centre[match(top$to, centre$state), c("x", "y")], c("xend", "yend")))
+
+ggplot() +
+  geom_sf(data = states, fill = "grey94", colour = "white", linewidth = 0.3) +
+  geom_curve(data = top[order(top$pct), ],
+             aes(x, y, xend = xend, yend = yend, linewidth = pct, colour = pct),
+             curvature = 0.25, arrow = arrow(length = unit(2, "mm"), type = "closed"),
+             lineend = "round") +
+  scale_linewidth(range = c(0.3, 2.2), guide = "none") +
+  scale_colour_distiller(palette = "Spectral", direction = -1, limits = c(0, NA),
+                         name = "% of interstate\nvisitor-trips") +
+  labs(title = "The 25 busiest interstate corridors",
+       subtitle = "Overnight holiday, health, shopping and pilgrimage visitor-trips",
+       caption = src) +
+  map_theme
+```
+
+### Corridors by purpose
+
+```{r corridor-purpose-map, fig.width = 9, fig.height = 10.5}
+interstate_30d <- subset(trips_30d, main_destination == "other state")
+interstate_30d$corridor <- paste(interstate_30d$state, "→", interstate_30d$dest_state)
+by_purpose <- rbind(dtes_estimate(interstate, "corridor", by = "leading_purpose"),
+                    dtes_estimate(interstate_30d, "corridor", by = "leading_purpose"))
+by_purpose <- enough(by_purpose, "leading_purpose", 10000)
+
+top_p <- do.call(rbind, lapply(split(by_purpose, by_purpose$leading_purpose, drop = TRUE), head, 15))
+ends <- do.call(rbind, strsplit(top_p$corridor, " → "))
+top_p <- cbind(top_p, setNames(centre[match(ends[, 1], centre$state), c("x", "y")], c("x", "y")),
+               setNames(centre[match(ends[, 2], centre$state), c("x", "y")], c("xend", "yend")))
+top_p$leading_purpose <- reorder(droplevels(top_p$leading_purpose), -top_p$n, sum)
+
+ggplot() +
+  geom_sf(data = states, fill = "grey94", colour = "white", linewidth = 0.2) +
+  geom_curve(data = top_p[order(top_p$pct), ],
+             aes(x, y, xend = xend, yend = yend, linewidth = pct, colour = pct),
+             curvature = 0.25, arrow = arrow(length = unit(1.5, "mm"), type = "closed"),
+             lineend = "round") +
+  facet_wrap(~leading_purpose, ncol = 2) +
+  scale_linewidth(range = c(0.3, 1.8), guide = "none") +
+  scale_colour_distiller(palette = "Spectral", direction = -1, limits = c(0, NA),
+                         name = "% of the purpose's\ninterstate visitor-trips") +
+  labs(title = "The 15 busiest interstate corridors, by purpose of trip",
+       subtitle = "Pilgrimage, holiday and health: 365-day recall; social: 30-day recall",
+       caption = src) +
+  map_theme +
+  theme(strip.text = element_text(face = "bold", size = 11, hjust = 0, margin = margin(b = 4)), strip.clip = "off",
+        legend.position = "bottom", legend.position.inside = NULL,
+        legend.key.width = unit(12, "mm"))
+```
+
+```{r}
+thin <- rbind(dtes_estimate(interstate, "corridor", by = "leading_purpose"),
+              dtes_estimate(interstate_30d, "corridor", by = "leading_purpose"))
+thin <- subset(thin, !leading_purpose %in% levels(top_p$leading_purpose))
+do.call(rbind, c(lapply(split(thin, thin$leading_purpose, drop = TRUE), head, 5), make.row.names = FALSE))
+```
+
+## Destination profiles by purpose
+
+```{r by-purpose, fig.height = 6}
+dest <- dtes_estimate(subset(interstate, leading_purpose != "shopping"), "dest_state",
+                      by = "leading_purpose")
+dest <- do.call(rbind, lapply(split(dest, dest$leading_purpose), head, 8))
+dest$label <- reorder(paste(dest$dest_state, dest$leading_purpose, sep = "___"), dest$pct)
+ggplot(dest, aes(pct, label)) +
+  geom_col(fill = pal[1], width = 0.7) +
+  geom_text(aes(label = sprintf("%.0f%%", pct)), hjust = -0.15, size = 3, colour = "grey25") +
+  facet_wrap(~leading_purpose, scales = "free_y", ncol = 1) +
+  scale_y_discrete(labels = function(x) sub("___.*$", "", x)) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.12)), labels = NULL) +
+  labs(title = "Top destinations for interstate trips",
+       subtitle = "% of each purpose's interstate visitor-trips",
+       x = NULL, y = NULL, caption = src) +
+  theme(panel.grid = element_blank(), strip.text = element_text(face = "bold", hjust = 0))
+```
+
+```{r}
+interstate_30d <- subset(trips_30d, main_destination == "other state")
+d30 <- dtes_estimate(interstate_30d, "dest_state", by = "leading_purpose")
+do.call(rbind, c(lapply(split(d30, d30$leading_purpose), head, 5), make.row.names = FALSE))
+```
+
+## Who keeps their travel at home?
+
+```{r self-contained-map, fig.height = 7}
+trips$stays_in_state <- trips$main_destination %in% c("within district", "other district, same state")
+home <- subset(dtes_estimate(trips, "stays_in_state", by = "state"), stays_in_state)
+ggplot(attach_geometry(home)) +
+  geom_sf(aes(fill = pct), colour = "white", linewidth = 0.2) +
+  seq_fill(home$pct, name = "% of trips\nwithin home state") +
+  labs(title = "Share of overnight trips that stay in the home state",
+       subtitle = "Holiday, health, shopping and pilgrimage visitor-trips", caption = src) +
+  map_theme
+```
+
+```{r attraction-map, fig.height = 7}
+inbound <- dtes_estimate(interstate, "dest_state")
+outbound <- dtes_estimate(interstate, "state")
+ratio <- merge(setNames(inbound[c("dest_state", "pct")], c("state", "pct_in")),
+               setNames(outbound[c("state", "pct", "n")], c("state", "pct_out", "n")))
+ratio$ratio <- ratio$pct_in / ratio$pct_out
+head(ratio[order(-ratio$ratio), ], 8)
+
+ggplot(attach_geometry(ratio)) +
+  geom_sf(aes(fill = ratio), colour = "white", linewidth = 0.2) +
+  scale_fill_fermenter(palette = "Spectral", direction = -1, trans = "log2",
+                       breaks = c(1/4, 1/2, 1/1.25, 1.25, 2, 4),
+                       labels = c("1/4", "1/2", "1/1.25", "1.25", "2", "4"),
+                       limits = c(1/8, 8), oob = scales::squish,
+                       na.value = "grey92", name = "Inbound share /\noutbound share") +
+  labs(title = "Net destinations and net senders",
+       subtitle = "Red states receive more interstate visitor-trips than their residents make",
+       caption = src) +
+  map_theme
+```
+
+## One state in detail
+
+```{r}
+by_purpose <- dtes_flows(interstate, by = "leading_purpose")
+head(subset(by_purpose, origin == "Bihar" & leading_purpose == "pilgrimage"), 5)
+head(subset(by_purpose, origin == "Bihar" & leading_purpose == "health"), 5)
+uk <- subset(dtes_flows(interstate), destination == "Uttarakhand")
+head(uk[order(-uk$pct_of_destination), ], 5)
+```

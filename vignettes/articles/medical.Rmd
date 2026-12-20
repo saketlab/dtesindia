@@ -1,0 +1,205 @@
+---
+title: "Travelling for treatment"
+description: >
+  Which states send patients out, where they go, how they travel and stay,
+  and what a health trip costs relative to household budgets.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Travelling for treatment}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.5, fig.height = 5,
+                      dpi = 300, dev = "ragg_png", message = FALSE)
+options(width = 100, digits = 3)
+```
+
+```{r}
+library(dtesindia)
+library(ggplot2)
+
+pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948")
+src <- "Source: DTES 2025-26 (NSS 80th round), survey-weighted."
+theme_set(theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), plot.title = element_text(face = "bold", size = 13),
+        plot.title.position = "plot", plot.caption = element_text(colour = "grey45", hjust = 0),
+        plot.caption.position = "plot", legend.position = "top", legend.justification = "left"))
+map_theme <- theme_void(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 13),
+        plot.caption = element_text(colour = "grey45", hjust = 0),
+        legend.position = "inside", legend.position.inside = c(0.86, 0.22))
+# quintile classes, so skewed indicators still spread across the scale; grey = no estimate
+seq_fill <- function(values, ..., n = 5, labels = function(x) prettyNum(signif(x, 2), big.mark = ",")) {
+  breaks <- unique(signif(stats::quantile(values, seq_len(n - 1) / n, na.rm = TRUE), 2))
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = breaks, labels = labels, na.value = "grey92",
+                       guide = guide_coloursteps(show.limits = TRUE, even.steps = TRUE), ...)
+}
+# n is the group's total sample, summed over categories
+enough <- function(est, by, n = 100) est[ave(est$n, est[by], FUN = sum) >= n, , drop = FALSE]
+```
+
+```{r}
+trips <- short_labels(dtes_read("trips"))
+health <- subset(trips, leading_purpose == "health")
+households <- dtes_read("households")[c("hh_id", "mpce", "mpce_quintile", "monthly_consumption_rs")]
+spending <- merge(short_labels(dtes_read("spending")), households, by = "hh_id")
+health_spend <- subset(spending, leading_purpose == "health")
+```
+
+## How common are health trips?
+
+```{r}
+subset(dtes_estimate(trips, "leading_purpose", by = "sector"), leading_purpose == "health")
+```
+
+```{r health-share-map, fig.height = 7}
+share <- subset(dtes_estimate(trips, "leading_purpose", by = "state"), leading_purpose == "health")
+ggplot(attach_geometry(share)) +
+  geom_sf(aes(fill = pct), colour = "white", linewidth = 0.2) +
+  seq_fill(share$pct, name = "% of overnight\nvisitor-trips") +
+  labs(title = "Health trips as a share of overnight travel",
+       subtitle = "Holiday, health, shopping and pilgrimage visitor-trips, last 365 days",
+       caption = src) +
+  map_theme
+```
+
+## Who travels for treatment?
+
+```{r who}
+who <- subset(dtes_estimate(subset(trips, gender %in% c("male", "female")), "leading_purpose",
+                            by = c("age_group", "gender")),
+              leading_purpose == "health")
+ggplot(who, aes(age_group, pct, colour = gender, group = gender)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = pal[c(1, 2)]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  labs(title = "Health travel rises with age",
+       subtitle = "Health trips as % of each group's overnight visitor-trips",
+       x = "Age group", y = NULL, colour = NULL, caption = src)
+```
+
+## Which states send patients out?
+
+```{r outbound}
+health$leaves_state <- health$main_destination == "other state"
+out <- subset(enough(dtes_estimate(health, "leaves_state", by = "state"), "state"), leaves_state)
+head(out[order(-out$pct), c("state", "pct", "n")], 10)
+```
+
+```{r outbound-map, fig.height = 7}
+ggplot(attach_geometry(out)) +
+  geom_sf(aes(fill = pct), colour = "white", linewidth = 0.2) +
+  seq_fill(out$pct, name = "% of health trips\nto another state") +
+  labs(title = "Patients who leave their home state for treatment",
+       subtitle = "Share of each state's health visitor-trips with an out-of-state destination",
+       caption = src) +
+  map_theme
+```
+
+```{r outbound-district-map, fig.height = 7}
+health$leaves_district <- health$main_destination != "within district"
+far <- subset(enough(dtes_estimate(health, "leaves_district", by = c("state_code", "district")),
+                     c("state_code", "district"), n = 50),
+              leaves_district)
+states <- attach_geometry(data.frame(state = levels(trips$state)))
+ggplot(attach_geometry(far, "district")) +
+  geom_sf(aes(fill = pct), colour = NA) +
+  geom_sf(data = states, fill = NA, colour = "white", linewidth = 0.3) +
+  seq_fill(far$pct, name = "% of health trips\nleaving district") +
+  labs(title = "Health trips that leave the home district", caption = src) +
+  map_theme
+```
+
+## Where do they go?
+
+```{r corridors, fig.height = 5.5}
+inter <- subset(health, leaves_state)
+inter$corridor <- paste(inter$state, "→", inter$dest_state)
+corr <- head(dtes_estimate(inter, "corridor"), 15)
+ggplot(corr, aes(pct, reorder(corridor, pct))) +
+  geom_col(fill = pal[1], width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f%%", pct)), hjust = -0.15, size = 3, colour = "grey25") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.12)), labels = NULL) +
+  labs(title = "The main interstate routes for medical travel",
+       subtitle = "% of all interstate health visitor-trips", x = NULL, y = NULL, caption = src) +
+  theme(panel.grid = element_blank())
+```
+
+```{r}
+catch <- dtes_flows(inter)
+for (d in c("Delhi", "Tamil Nadu", "Maharashtra")) {
+  x <- subset(catch, destination == d)
+  print(head(x[order(-x$pct_of_destination), c("origin", "destination", "pct_of_destination", "n")], 5),
+        row.names = FALSE)
+}
+```
+
+## How do patients travel and stay?
+
+```{r mode-stay, fig.height = 4.5}
+both <- rbind(
+  cbind(what = "Main mode", setNames(dtes_estimate(trips, "mode_major", by = "leading_purpose"),
+                                     c("leading_purpose", "value", "pct", "n"))),
+  cbind(what = "Main stay", setNames(dtes_estimate(trips, "stay_major", by = "leading_purpose"),
+                                     c("leading_purpose", "value", "pct", "n")))
+)
+both <- subset(both, leading_purpose %in% c("health", "pilgrimage", "holiday and leisure") & pct >= 3)
+ggplot(both, aes(pct, reorder(value, pct), fill = leading_purpose)) +
+  geom_col(position = position_dodge(width = 0.8, reverse = TRUE), width = 0.75) +
+  facet_wrap(~what, scales = "free_y") +
+  scale_fill_manual(values = pal[1:3]) +
+  scale_x_continuous(labels = scales::label_percent(scale = 1)) +
+  labs(title = "Patients rely on hired vehicles and on commercial or non-commercial stays",
+       subtitle = "% of visitor-trips (categories under 3% not shown)",
+       x = NULL, y = NULL, fill = NULL, caption = src)
+```
+
+## What a health trip costs
+
+```{r cost-quintile}
+items <- c(medicine = "health_medicine", "medical services" = "health_services",
+           "medical accessories" = "health_accessories", transport = "tr_total",
+           accommodation = "acc_total", food = "food_total")
+cost <- do.call(rbind, lapply(names(items), function(k) {
+  cbind(component = k, dtes_estimate(health_spend, items[[k]], by = "mpce_quintile"))
+}))
+cost$component <- factor(cost$component, rev(names(items)))
+ggplot(cost, aes(mpce_quintile, mean, fill = component)) +
+  geom_col(width = 0.7, colour = "white", linewidth = 0.3) +
+  scale_fill_manual(values = rev(pal[1:6]), breaks = names(items)) +
+  scale_y_continuous(labels = scales::label_comma(prefix = "Rs "), expand = expansion(c(0, 0.05))) +
+  labs(title = "Richer households spend more per health trip, mostly on medical services",
+       subtitle = "Mean spending per health trip by component",
+       x = "Household consumption quintile", y = NULL, fill = NULL, caption = src) +
+  guides(fill = guide_legend(nrow = 2))
+dtes_estimate(health_spend, "total_rs", by = "mpce_quintile")
+```
+
+```{r burden}
+health_spend$over_month <- health_spend$total_rs > health_spend$monthly_consumption_rs
+burden <- subset(dtes_estimate(health_spend, "over_month", by = c("sector", "mpce_quintile")), over_month)
+burden
+ggplot(burden, aes(mpce_quintile, pct, colour = sector, group = sector)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(values = pal[c(1, 2)]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  labs(title = "Health trips that cost more than a month of household spending",
+       subtitle = "% of health trips whose spending exceeded household monthly consumption",
+       x = "Household consumption quintile", y = NULL, colour = NULL, caption = src)
+```
+
+```{r}
+health_spend$govt <- health_spend$govt_reimbursed != "no"
+health_spend$other <- health_spend$other_reimbursed != "no"
+subset(dtes_estimate(health_spend, "govt", by = "mpce_quintile"), govt)
+subset(dtes_estimate(health_spend, "other", by = "mpce_quintile"), other)
+```
+
+```{r}
+dtes_estimate(subset(health_spend, main_destination != "port for international trip"),
+              "total_rs", by = "main_destination")
+```

@@ -1,0 +1,176 @@
+---
+title: "When India travels"
+description: >
+  Trips by start month, purpose and destination: festival and pilgrimage
+  peaks, how seasonal each state is, and how trip length and spending move
+  through the year.
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{When India travels}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.5, fig.height = 5,
+                      dpi = 300, dev = "ragg_png", message = FALSE)
+options(width = 100, digits = 3)
+```
+
+```{r}
+library(dtesindia)
+library(ggplot2)
+
+pal <- c("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948")
+src <- "Source: DTES 2025-26 (NSS 80th round), survey-weighted."
+theme_set(theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), plot.title = element_text(face = "bold", size = 13),
+        plot.title.position = "plot", plot.caption = element_text(colour = "grey45", hjust = 0),
+        plot.caption.position = "plot", legend.position = "top", legend.justification = "left"))
+map_theme <- theme_void(base_size = 11) +
+  theme(plot.title = element_text(face = "bold", size = 13),
+        plot.caption = element_text(colour = "grey45", hjust = 0),
+        legend.position = "inside", legend.position.inside = c(0.86, 0.22))
+# quintile classes, so skewed indicators still spread across the scale; grey = no estimate
+seq_fill <- function(values, ..., n = 5, labels = function(x) prettyNum(signif(x, 2), big.mark = ",")) {
+  breaks <- unique(signif(stats::quantile(values, seq_len(n - 1) / n, na.rm = TRUE), 2))
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = breaks, labels = labels, na.value = "grey92",
+                       guide = guide_coloursteps(show.limits = TRUE, even.steps = TRUE), ...)
+}
+# n is the group's total sample, summed over categories
+enough <- function(est, by, n = 100) est[ave(est$n, est[by], FUN = sum) >= n, , drop = FALSE]
+```
+
+```{r}
+trips <- short_labels(dtes_read("trips"))
+trips$month <- factor(substr(trips$start_month, 1, 3), month.abb)
+dtes_estimate(trips, "month")
+```
+
+## Seasons by purpose
+
+```{r purpose-heatmap, fig.height = 3.6}
+pm <- dtes_estimate(subset(trips, leading_purpose != "shopping"), "month", by = "leading_purpose")
+ggplot(pm, aes(month, leading_purpose, fill = pct)) +
+  geom_tile(colour = "white", linewidth = 0.6) +
+  geom_text(aes(label = sprintf("%.0f", pct), colour = scales::rescale(pct) > 0.8 | scales::rescale(pct) < 0.15), size = 3) +
+  scale_colour_manual(values = c("grey20", "white"), guide = "none") +
+  scale_fill_distiller(palette = "Spectral", direction = -1, name = "% of the purpose's\nvisitor-trips") +
+  labs(title = "Holidays peak in May, pilgrimages in February (the 2025 Maha Kumbh)",
+       subtitle = "Month the trip started, % of each purpose's overnight visitor-trips",
+       x = NULL, y = NULL, caption = src) +
+  theme(panel.grid = element_blank(), legend.position = "right")
+```
+
+## Seasons by destination
+
+```{r dest-heatmap, fig.height = 8.5}
+domestic <- subset(trips, main_destination != "port for international trip")
+dm <- enough(dtes_estimate(domestic, "month", by = "dest_state"), "dest_state", 500)
+prof <- unclass(xtabs(pct ~ dest_state + month, dm))
+prof <- prof[rowSums(prof) > 0, ]
+tree <- hclust(as.dist(1 - cor(t(prof))), method = "ward.D2")
+group <- cutree(tree, k = 6)
+avg <- apply(prof, 2, function(v) tapply(v, group, mean))  # groups x months
+label <- apply(avg, 1, function(v) {
+  top <- names(sort(v, decreasing = TRUE))[1:2]
+  paste("Peak:", paste(top[order(match(top, month.abb))], collapse = ", "))
+})
+peak_month <- apply(avg, 1, which.max)
+dm$season <- factor(label[as.character(group[as.character(dm$dest_state)])],
+                    label[order(peak_month)])
+dm$dest_state <- factor(dm$dest_state, rev(rownames(prof)[tree$order]))
+ggplot(dm, aes(month, dest_state, fill = pct)) +
+  geom_tile(colour = "white", linewidth = 0.6) +
+  facet_grid(season ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  scale_fill_fermenter(palette = "Spectral", direction = -1, breaks = c(6, 8, 10, 12, 15, 20),
+                       name = "% of the state's\narrivals") +
+  scale_y_discrete(position = "right") +
+  labs(title = "Destinations fall into a few distinct travel seasons",
+       subtitle = "Month the trip started, % of each destination state's overnight arrivals",
+       x = NULL, y = NULL, caption = src) +
+  theme(panel.grid = element_blank(), legend.position = "left",
+        strip.placement = "outside", panel.spacing = unit(6, "pt"),
+        strip.text.y.left = element_text(angle = 0, hjust = 1, face = "bold"))
+```
+
+## Pilgrimage calendars
+
+```{r pilgrimage-calendar, fig.height = 5.5}
+holy <- c("Uttar Pradesh", "Andhra Pradesh", "Uttarakhand", "Jammu & Kashmir", "Kerala", "Odisha")
+pg <- dtes_estimate(subset(domestic, leading_purpose == "pilgrimage" & dest_state %in% holy),
+                    "month", by = "dest_state")
+pg$dest_state <- factor(pg$dest_state, holy)
+ggplot(pg, aes(month, pct, group = 1)) +
+  geom_hline(yintercept = 100 / 12, colour = "grey60", linetype = "dashed", linewidth = 0.4) +
+  geom_line(colour = pal[1], linewidth = 1) +
+  geom_point(colour = pal[1], size = 1.8) +
+  facet_wrap(~dest_state, ncol = 3) +
+  scale_x_discrete(labels = substr(month.abb, 1, 1)) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1)) +
+  labs(title = "Pilgrimage peaks follow the religious calendar",
+       subtitle = "% of each state's incoming pilgrimage visitor-trips by start month (dashed line: even spread)",
+       x = NULL, y = NULL, caption = src) +
+  theme(strip.text = element_text(face = "bold", hjust = 0))
+```
+
+## How seasonal is each state?
+
+```{r peak-map, fig.height = 7}
+dmonth <- enough(dtes_estimate(domestic, "month", by = "dest_state"), "dest_state", 500)
+peak_share <- dmonth[!duplicated(dmonth$dest_state), ]
+names(peak_share)[1] <- "state"
+head(peak_share[order(-peak_share$pct), ], 8)
+ggplot(attach_geometry(peak_share)) +
+  geom_sf(aes(fill = pct), colour = "white", linewidth = 0.2) +
+  seq_fill(peak_share$pct, name = "% of arrivals in\nbusiest month") +
+  labs(title = "How concentrated each destination's season is",
+       subtitle = "Share of overnight arrivals in the busiest month (states with 500+ sample visitor-trips)",
+       caption = src) +
+  map_theme
+```
+
+## Trip length and spending through the year
+
+```{r nights-month}
+nm <- dtes_estimate(subset(trips, leading_purpose != "shopping"), "nights",
+                    by = c("leading_purpose", "month"))
+ggplot(nm, aes(month, mean, colour = leading_purpose, group = leading_purpose)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = pal[1:3]) +
+  scale_y_continuous(limits = c(0, NA)) +
+  labs(title = "Holidays starting in April, May and October last longest",
+       subtitle = "Mean nights per overnight visitor-trip, by start month",
+       x = NULL, y = "Nights", colour = NULL, caption = src)
+```
+
+```{r spend-month}
+spend <- short_labels(dtes_read("spending"))
+spend$month <- factor(substr(spend$start_month, 1, 3), month.abb)
+sm <- dtes_estimate(subset(spend, leading_purpose != "shopping"), "total_rs",
+                    by = c("leading_purpose", "month"))
+ggplot(sm, aes(month, mean, colour = leading_purpose, group = leading_purpose)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = pal[1:3]) +
+  scale_y_continuous(labels = scales::label_comma(prefix = "Rs "), limits = c(0, NA)) +
+  labs(title = "Spending per trip through the year",
+       subtitle = "Mean spending per overnight trip, by start month",
+       x = NULL, y = NULL, colour = NULL, caption = src)
+```
+
+## Modes through the year
+
+```{r mode-month}
+mm <- dtes_estimate(trips, "mode_major", by = "month")
+mm <- subset(mm, mode_major %in% c("bus", "train", "hired vehicle", "own vehicle"))
+ggplot(mm, aes(month, pct, colour = mode_major, group = mode_major)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_colour_manual(values = pal[1:4]) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1), limits = c(0, NA)) +
+  labs(title = "Train travel spikes in February, buses in the summer",
+       subtitle = "Main mode, % of overnight visitor-trips starting each month",
+       x = NULL, y = NULL, colour = NULL, caption = src)
+```

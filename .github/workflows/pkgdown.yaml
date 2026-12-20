@@ -1,0 +1,94 @@
+# Articles run on the DTES data, downloaded from the MoSPI portal with the MOSPI_KEY secret.
+on:
+  push:
+    branches: [main, master]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+name: pkgdown
+
+permissions:
+  contents: read
+
+jobs:
+  pkgdown:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    concurrency:
+      group: pkgdown-deploy
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          extra-repositories: https://saketlab.r-universe.dev
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::pkgdown, local::.
+          needs: website
+
+      # fails the build, leaving the live site as is, if the data is missing
+      - name: Download DTES data
+        env:
+          MOSPI_KEY: ${{ secrets.MOSPI_KEY }}
+        run: |
+          dir <- file.path(Sys.getenv("RUNNER_TEMP"), "dtes")
+          mospiR::download_dataset("DDI-IND-MOSPI-NSSO-DTES-2025-26", dir, pattern = "DTES_data")
+          zip <- list.files(dir, "^DTES_data.*[.]zip$", full.names = TRUE, recursive = TRUE)
+          stopifnot(length(zip) == 1)
+          cat("DTES_PATH=", zip, "\n", sep = "", file = Sys.getenv("GITHUB_ENV"), append = TRUE)
+        shell: Rscript {0}
+
+      - name: Build pkgdown site
+        run: |
+          pkgdown::build_site(
+            new_process = FALSE,
+            install = FALSE,
+            lazy = FALSE,
+            devel = FALSE
+          )
+        shell: Rscript {0}
+
+      - name: Prepare deploy directory
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.HOSTINGER_HOST }}
+          username: ${{ secrets.HOSTINGER_USER }}
+          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          port: ${{ secrets.HOSTINGER_PORT || 22 }}
+          script: |
+            rm -rf /var/www/r-pkgdown/dtesindia/docs.new
+            mkdir -p /var/www/r-pkgdown/dtesindia/docs.new
+
+      - name: Upload site
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.HOSTINGER_HOST }}
+          username: ${{ secrets.HOSTINGER_USER }}
+          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          port: ${{ secrets.HOSTINGER_PORT || 22 }}
+          source: "docs/*"
+          target: "/var/www/r-pkgdown/dtesindia/docs.new/"
+          strip_components: 1
+          overwrite: true
+
+      - name: Swap live site
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.HOSTINGER_HOST }}
+          username: ${{ secrets.HOSTINGER_USER }}
+          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          port: ${{ secrets.HOSTINGER_PORT || 22 }}
+          script: |
+            rm -rf /var/www/r-pkgdown/dtesindia/docs.old
+            mv /var/www/r-pkgdown/dtesindia/docs /var/www/r-pkgdown/dtesindia/docs.old 2>/dev/null || true
+            mv /var/www/r-pkgdown/dtesindia/docs.new /var/www/r-pkgdown/dtesindia/docs
+            rm -rf /var/www/r-pkgdown/dtesindia/docs.old
+            echo "Deployed dtesindia to https://dtesindia.saketlab.org"
